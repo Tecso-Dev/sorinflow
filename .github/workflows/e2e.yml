@@ -1,0 +1,145 @@
+name: E2E
+
+# Every branch but main (main only ever gets there through a PR, which this
+# already covers), every pull request, and callable from another workflow —
+# not workflow_dispatch: this spins up the real app against real Postgres and
+# Redis services, which the plain test job's lighter tests don't need.
+on:
+  push:
+    branches-ignore:
+      - main
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    # 22.04 (jammy), not ubuntu-latest: Playwright 1.41's install --with-deps
+    # asks apt for jammy's package names (libasound2 …), which noble no longer
+    # has — and jammy is what the production image is built on anyway.
+    runs-on: ubuntu-22.04
+    # A green run takes about 32 minutes, most of it the new panel's three
+    # projects; 35 left no room for one retry of the browser install below.
+    timeout-minutes: 50
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: sorinflow
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: sorinflow_e2e_local
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --require-hashes -r requirements-dev.lock
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: tests/e2e/package-lock.json
+
+      - name: Install Node test dependencies
+        run: npm ci --prefix tests/e2e
+
+      - name: Install Playwright's Chromium and WebKit
+        # The panel's own browsers, not the scraper's: @playwright/test is
+        # kept current, while the Python side stays on the Chromium build the
+        # scraper was tuned on (the production image ships that one
+        # preinstalled). Chromium runs the old suite and the new panel's
+        # desktop/Android projects below; WebKit is the new panel's iPhone
+        # project (E2E_WEBKIT=1) — both installed together so a later step
+        # cannot silently skip one. --with-deps also installs the OS
+        # libraries Ubuntu needs for them.
+        #
+        # apt has no overall limit of its own: one run sat 34 minutes on the
+        # runner's Azure Ubuntu mirror, which had stopped answering, until the
+        # job's timeout cancelled it. apt now drops a silent mirror after 30 s,
+        # each try is capped at 5 minutes (a good one takes about 2), and a
+        # stuck try's apt is ended before the next one takes the dpkg lock.
+        timeout-minutes: 18
+        run: |
+          echo 'Acquire::http::Timeout "30"; Acquire::https::Timeout "30"; Acquire::Retries "3";' \
+            | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts > /dev/null
+          for try in 1 2 3; do
+            if timeout --kill-after=15 300 npx --prefix tests/e2e playwright install --with-deps chromium webkit; then
+              exit 0
+            fi
+            echo "::warning::playwright install, try $try of 3, failed or ran past 5 minutes"
+            sudo pkill -x apt-get || true
+            sleep 10
+          done
+          exit 1
+
+      - name: Generate a random SECRET_KEY for this run
+        run: echo "SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_hex(32))')" >> "$GITHUB_ENV"
+
+      - name: Run the e2e + accessibility suite
+        # DATABASE_URL/REDIS_URL point at this job's own services — nothing
+        # from scripts/e2e_up.sh's local defaults applies here. CI=true is set
+        # by the runner itself, which is what turns on Playwright's 1 retry
+        # and stops it from reusing an already-running server.
+        env:
+          DATABASE_URL: postgresql+asyncpg://sorinflow:ci-only-password@localhost:5432/sorinflow_e2e_local
+          REDIS_URL: redis://localhost:6379/11
+        # --config: run from the repo root, Playwright looks for its config in
+        # the working directory, not in --prefix — without it the suite ran
+        # with no baseURL and no webServer (every test «Invalid URL»).
+        run: npx --prefix tests/e2e playwright test --config tests/e2e/playwright.config.js
+
+      - name: Install the new panel's dependencies
+        run: npm ci --prefix frontend-next
+
+      - name: Run the new panel's e2e + accessibility suite (desktop, Android, iPhone)
+        # A production build of frontend-next forwarding /api to the same
+        # backend setup (scripts/e2e_next_up.sh); the iPhone project on WebKit.
+        env:
+          DATABASE_URL: postgresql+asyncpg://sorinflow:ci-only-password@localhost:5432/sorinflow_e2e_local
+          REDIS_URL: redis://localhost:6379/12
+          E2E_WEBKIT: "1"
+        run: npx --prefix tests/e2e playwright test --config tests/e2e/playwright.next.config.js
+
+      - name: Upload the Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            tests/e2e/playwright-report/
+            tests/e2e/playwright-report-next/
+          retention-days: 14

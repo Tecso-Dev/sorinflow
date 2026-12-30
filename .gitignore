@@ -1,0 +1,127 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+.Python
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Virtual environments
+venv/
+.venv/
+.venv-*/
+env/
+.env_/
+ENV/
+
+# Node (eslint + its config packages — see package.json/eslint.config.js)
+node_modules/
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Logs
+logs/
+*.log
+
+# Data - sensitive / generated
+data/cookies/
+data/images/
+data/debug/
+# app/services/backup_service.py writes whole-database dumps here; on a
+# machine with real customer data, one `git add -A` would put one in a
+# public repository
+data/backups/
+
+# Debug screenshots
+debug_*.png
+
+# SSL certificates
+nginx/ssl/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+nosetests.xml
+coverage.xml
+*.cover
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Docker volumes / overrides
+docker-compose.override.yml
+
+# Claude
+.claude/settings.local.json
+.claude/worktrees/
+
+# Kubernetes secrets (never commit)
+k8s/01-secrets.yaml
+
+# Deploy SSH keys (never commit)
+scripts/.deploy_keys/
+Downloads/
+
+# Local development stack (local/start.sh): database cluster, logs, scraped
+# images and a local-only .env. None of it belongs in the repo — pgdata alone
+# is a whole Postgres data directory.
+local/
+
+# ── Never commit these ───────────────────────────────────────────────────────
+# Everything below was committed at some point and had to be purged out of
+# history. The patterns are deliberately broad: a leak costs far more than an
+# ignored file you actually wanted.
+.env
+.env.*
+!.env.example
+!.env.local.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+nginx/ssl/
+k8s/01-secrets.yaml
+k8s/*secret*.yaml
+data/cookies/
+data/images/
+data/debug/
+data/backups/
+debug_*.png
+graphify-out/
+docker-compose.override.yml
+.claude/settings.json
+.claude/launch.json
+.playwright-mcp/
+
+# sqlite files the test suites create in the repo root
+_*.db
+
+# tests/e2e is its own Node project (package-lock.json IS committed)
+tests/e2e/node_modules/
+tests/e2e/test-results/
+tests/e2e/playwright-report/
+tests/e2e/playwright-report-next/
+tests/e2e/blob-report/
+.divar_live/
